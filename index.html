@@ -1,0 +1,1177 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Weatherbrush · Sudamérica en Vivo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #ECEBE7;
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      color: #4A4A48;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    /* Responsive centered 16:9 gallery stage */
+    #viewport {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #F4F3F1;
+    }
+
+    #stage {
+      position: relative;
+      width: min(100vw, calc(100vh * 16 / 9));
+      height: min(100vh, calc(100vw * 9 / 16));
+      overflow: hidden;
+      background: #F4F3F1;
+      container-type: size;
+    }
+
+    #glCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Overlay layer aligned 1:1 to exact shader UV coordinates */
+    #hudLayer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    /* Top hourly axis: 00 .. 24 aligned to paintR x = [18.5% .. 83.5%] */
+    #topAxis {
+      position: absolute;
+      left: 18.5%;
+      width: 65%;
+      top: 3.1%;
+      height: 4.5%;
+    }
+    .hour-tick {
+      position: absolute;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      font-size: clamp(8px, 1.32cqh, 13px);
+      color: #70706E;
+      font-weight: 400;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+    .hour-tick.major {
+      color: #3E3E3C;
+      font-weight: 700;
+    }
+
+    /* Left margin: 5 capitals aligned to exact ribbon vertical centers (paintR top=14%, height=72%) */
+    #leftLabels {
+      position: absolute;
+      left: 0;
+      width: 15.5%;
+      top: 14%;
+      height: 72%;
+    }
+    .city-label {
+      position: absolute;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: clamp(8px, 1.65cqh, 15px);
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #5C5C5A;
+      text-align: center;
+      white-space: nowrap;
+      transition: opacity 0.25s ease, top 0.35s ease, font-size 0.25s ease;
+    }
+    .city-label.solo {
+      font-size: clamp(10px, 2.05cqh, 18px);
+      color: #363638;
+    }
+    .city-label.hidden {
+      opacity: 0;
+    }
+
+    /* Right margin: Indicators legend */
+    #rightLegend {
+      position: absolute;
+      left: 86.5%;
+      width: 13.5%;
+      top: 12%;
+      bottom: 24%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      text-align: center;
+      padding: 1.2cqh 0.6cqw;
+    }
+    .legend-title {
+      font-size: clamp(8px, 1.55cqh, 14px);
+      font-weight: 700;
+      letter-spacing: 0.10em;
+      color: #444442;
+    }
+    .legend-list {
+      display: flex;
+      flex-direction: column;
+      gap: 1.5cqh;
+    }
+    .legend-item strong {
+      display: block;
+      font-size: clamp(7px, 1.32cqh, 12px);
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #555553;
+    }
+    .legend-item span {
+      display: block;
+      font-size: clamp(7px, 1.24cqh, 11.5px);
+      color: #747472;
+      margin-top: 0.15cqh;
+    }
+    .legend-footer {
+      font-size: clamp(6.5px, 1.18cqh, 11px);
+      color: #828280;
+    }
+
+    /* Bottom caption */
+    #bottomCaption {
+      position: absolute;
+      left: 2%;
+      right: 2%;
+      bottom: 2.3%;
+      text-align: center;
+      font-size: clamp(7.5px, 1.55cqh, 14px);
+      color: #5F5F5D;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Bottom-right interactive dropdown (positioned cleanly above bottom caption, zero overlap!) */
+    #dropdownWrap {
+      position: absolute;
+      left: 87.4%;
+      width: 11.4%;
+      bottom: 10.5%;
+      height: 5.4%;
+      pointer-events: auto;
+      z-index: 30;
+    }
+    #cityBtn {
+      width: 100%;
+      height: 100%;
+      border-radius: 0.95cqh;
+      border: 1px solid rgba(110, 110, 122, 0.55);
+      background: rgba(44, 44, 54, 0.94);
+      color: #F7F7FA;
+      font-family: inherit;
+      font-size: clamp(8px, 1.48cqh, 13.5px);
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4cqw;
+      transition: background 0.18s ease, border-color 0.18s ease;
+    }
+    #cityBtn:hover, #cityBtn.open {
+      background: rgba(70, 35, 106, 0.96);
+      border-color: rgba(190, 95, 215, 0.85);
+    }
+
+    #cityMenu {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: calc(100% + 0.8cqh);
+      background: rgba(251, 250, 253, 0.98);
+      border: 1px solid rgba(186, 184, 198, 0.92);
+      border-radius: 1.0cqh;
+      box-shadow: 0 10px 26px rgba(15, 14, 24, 0.18);
+      overflow: hidden;
+      display: none;
+      flex-direction: column;
+    }
+    #cityMenu.open {
+      display: flex;
+    }
+    .menu-item {
+      width: 100%;
+      padding: 0.85cqh 0.5cqw;
+      border: none;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+      background: transparent;
+      color: #2E2E38;
+      font-family: inherit;
+      font-size: clamp(7.5px, 1.38cqh, 12.5px);
+      font-weight: 500;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      text-align: center;
+      position: relative;
+      transition: background 0.12s ease;
+    }
+    .menu-item:last-child { border-bottom: none; }
+    .menu-item:hover { background: #E9DEF6; }
+    .menu-item.active {
+      background: #EFE7FA;
+      font-weight: 700;
+      color: #26143A;
+    }
+    .menu-item.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 4px;
+      background: #8C1F9E;
+    }
+
+    /* Interactive hover timeline crosshair + floating tooltip */
+    #crosshairLine {
+      position: absolute;
+      top: 13.8%;
+      height: 72.4%;
+      width: 1.5px;
+      background: linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0.88) 8%, rgba(255,255,255,0.88) 92%, rgba(255,255,255,0));
+      box-shadow: 0 0 5px rgba(20, 18, 32, 0.45);
+      transform: translateX(-50%);
+      display: none;
+      z-index: 20;
+    }
+    #crosshairDot {
+      position: absolute;
+      width: clamp(8px, 1.5cqh, 13px);
+      height: clamp(8px, 1.5cqh, 13px);
+      border-radius: 50%;
+      background: #731FA6;
+      border: 2.5px solid #FFFFFF;
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+      transform: translate(-50%, -50%);
+      display: none;
+      z-index: 21;
+    }
+    #tooltipCard {
+      position: absolute;
+      width: 22.8%;
+      min-width: 178px;
+      background: rgba(22, 22, 33, 0.93);
+      border: 1px solid rgba(152, 98, 196, 0.78);
+      border-radius: 1.2cqh;
+      box-shadow: 0 10px 28px rgba(10, 10, 22, 0.32);
+      padding: 1.2cqh 1.15cqw;
+      color: #EAEBF3;
+      display: none;
+      z-index: 25;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+    #tipHeader {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5cqw;
+      padding-bottom: 0.75cqh;
+      margin-bottom: 0.8cqh;
+      border-bottom: 1px solid rgba(145, 92, 188, 0.45);
+      font-size: clamp(9px, 1.65cqh, 15px);
+      font-weight: 700;
+      color: #FFFFFF;
+      letter-spacing: 0.04em;
+    }
+    #tipSwatch {
+      width: clamp(8px, 1.3cqh, 11px);
+      height: clamp(8px, 1.3cqh, 11px);
+      border-radius: 50%;
+      border: 1.5px solid rgba(255,255,255,0.85);
+      flex-shrink: 0;
+    }
+    .tip-grid {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      row-gap: 0.45cqh;
+      column-gap: 0.8cqw;
+      font-size: clamp(8px, 1.42cqh, 13px);
+      line-height: 1.25;
+    }
+    .tip-k {
+      color: #A8A9BC;
+      font-weight: 500;
+    }
+    .tip-v {
+      color: #F4F5FA;
+      font-weight: 600;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    #statusBadge {
+      position: absolute;
+      left: 18.5%;
+      bottom: 8.6%;
+      font-size: clamp(7px, 1.2cqh, 11px);
+      color: #8A8A88;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <div id="stage">
+      <canvas id="glCanvas"></canvas>
+
+      <div id="hudLayer">
+        <div id="topAxis"></div>
+        <div id="leftLabels"></div>
+
+        <div id="rightLegend">
+          <div class="legend-title">INDICADORES</div>
+          <div class="legend-list">
+            <div class="legend-item"><strong>TEMPERATURA</strong><span>Color (frío → cálido)</span></div>
+            <div class="legend-item"><strong>VIENTO</strong><span>Ondulación</span></div>
+            <div class="legend-item"><strong>PRESIÓN</strong><span>Grosor de trazo</span></div>
+            <div class="legend-item"><strong>HUMEDAD</strong><span>Pincel seco</span></div>
+            <div class="legend-item"><strong>LLUVIA · NUBES</strong><span>Veladura vertical</span></div>
+          </div>
+          <div class="legend-footer">Open-Meteo · c/10m</div>
+        </div>
+
+        <div id="crosshairLine"></div>
+        <div id="crosshairDot"></div>
+        <div id="tooltipCard">
+          <div id="tipHeader">
+            <span id="tipTitle">LIMA · 12:00</span>
+            <span id="tipSwatch"></span>
+          </div>
+          <div class="tip-grid">
+            <span class="tip-k">Temperatura</span><span class="tip-v" id="tipTemp">--</span>
+            <span class="tip-k">Viento</span><span class="tip-v" id="tipWind">--</span>
+            <span class="tip-k">Presión</span><span class="tip-v" id="tipPres">--</span>
+            <span class="tip-k">Humedad</span><span class="tip-v" id="tipHum">--</span>
+            <span class="tip-k">Lluvia · Nubes</span><span class="tip-v" id="tipPrecip">--</span>
+          </div>
+        </div>
+
+        <div id="statusBadge"></div>
+        <div id="bottomCaption">Cargando clima en vivo de Sudamérica (Open-Meteo)...</div>
+      </div>
+
+      <div id="dropdownWrap">
+        <div id="cityMenu" role="listbox" aria-label="Seleccionar ciudad"></div>
+        <button id="cityBtn" type="button" aria-haspopup="listbox" aria-expanded="false">
+          <span id="cityBtnText">TODAS</span><span id="cityBtnCaret">▾</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ==================== 1. CONFIG & 5 SOUTH AMERICAN CAPITALS ====================
+  const CITIES = [
+    { id: 'lima',         name: 'LIMA',         short: 'LIMA',      lat: -12.046, lon: -77.043 },
+    { id: 'caracas',      name: 'CARACAS',      short: 'CARACAS',   lat:  10.481, lon: -66.904 },
+    { id: 'buenos_aires', name: 'BUENOS AIRES', short: 'BS. AIRES', lat: -34.604, lon: -58.382 },
+    { id: 'la_paz',       name: 'LA PAZ',       short: 'LA PAZ',    lat: -16.489, lon: -68.119 },
+    { id: 'brasilia',     name: 'BRASILIA',     short: 'BRASILIA',  lat: -15.794, lon: -47.883 },
+  ];
+
+  // Exact painting area bounds (matching TouchDesigner weatherbrush_canvas 1:1!)
+  const PAINT_X0 = 0.185, PAINT_X1 = 0.835;
+  const PAINT_Y0 = 0.140, PAINT_Y1 = 0.860;
+  const REFRESH_MS = 10 * 60 * 1000; // 10 minutes
+  const SWEEP_INTRO_SEC = 10.0;
+
+  // Palette stops (exact match to palette_weatherbrush in TouchDesigner!)
+  const PALETTE_STOPS = [
+    [0.00, [0.14, 0.82, 0.96]], // Electric Cyan
+    [0.16, [0.05, 0.42, 0.86]], // Cerulean / Cobalt
+    [0.34, [0.11, 0.12, 0.48]], // Midnight Indigo
+    [0.54, [0.40, 0.07, 0.56]], // Royal Violet
+    [0.74, [0.78, 0.06, 0.48]], // Rich Magenta
+    [0.89, [0.86, 0.13, 0.24]], // Crimson
+    [1.00, [0.96, 0.34, 0.64]], // Warm Pink Highlight
+  ];
+
+  function samplePaletteRGB(t) {
+    t = Math.max(0, Math.min(1, t));
+    for (let i = 0; i < PALETTE_STOPS.length - 1; i++) {
+      const [p0, c0] = PALETTE_STOPS[i];
+      const [p1, c1] = PALETTE_STOPS[i + 1];
+      if (t >= p0 && t <= p1) {
+        const f = (t - p0) / Math.max(1e-5, p1 - p0);
+        return [
+          c0[0] + (c1[0] - c0[0]) * f,
+          c0[1] + (c1[1] - c0[1]) * f,
+          c0[2] + (c1[2] - c0[2]) * f,
+        ];
+      }
+    }
+    return PALETTE_STOPS[PALETTE_STOPS.length - 1][1];
+  }
+
+  // Exact Lima time (Peru UTC-5, no DST)
+  function getLimaNow() {
+    const utcMs = Date.now();
+    const limaMs = utcMs - 5 * 3600 * 1000;
+    const d = new Date(limaMs);
+    const yyyy = d.getUTCFullYear();
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(d.getUTCDate()).padStart(2, '0');
+    const hh = d.getUTCHours();
+    const mi = d.getUTCMinutes();
+    const ss = d.getUTCSeconds();
+    const dayStr = `${yyyy}-${mm}-${dd}`;
+    const clockStr = `${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;
+    const dayFrac = (hh * 3600 + mi * 60 + ss) / 86400;
+    return { dayStr, clockStr, hh, mi, ss, dayFrac };
+  }
+
+  // ==================== 2. BUILD STATIC DOM (TOP 00..24, LEFT CITIES, DROPDOWN) ====================
+  const stage = document.getElementById('stage');
+  const canvas = document.getElementById('glCanvas');
+  const topAxisEl = document.getElementById('topAxis');
+  const leftLabelsEl = document.getElementById('leftLabels');
+  const bottomCaptionEl = document.getElementById('bottomCaption');
+  const cityBtn = document.getElementById('cityBtn');
+  const cityBtnText = document.getElementById('cityBtnText');
+  const cityBtnCaret = document.getElementById('cityBtnCaret');
+  const cityMenu = document.getElementById('cityMenu');
+  const crosshairLine = document.getElementById('crosshairLine');
+  const crosshairDot = document.getElementById('crosshairDot');
+  const tooltipCard = document.getElementById('tooltipCard');
+  const tipTitle = document.getElementById('tipTitle');
+  const tipSwatch = document.getElementById('tipSwatch');
+  const tipTemp = document.getElementById('tipTemp');
+  const tipWind = document.getElementById('tipWind');
+  const tipPres = document.getElementById('tipPres');
+  const tipHum = document.getElementById('tipHum');
+  const tipPrecip = document.getElementById('tipPrecip');
+
+  // 25 hourly labels (00 .. 24, every 60 minutes!)
+  for (let h = 0; h <= 24; h++) {
+    const span = document.createElement('span');
+    span.className = 'hour-tick' + (h % 6 === 0 ? ' major' : '');
+    span.textContent = String(h).padStart(2, '0');
+    span.style.left = `${(h / 24) * 100}%`;
+    topAxisEl.appendChild(span);
+  }
+
+  // 5 left city labels (top=LIMA .. bottom=BRASILIA)
+  const leftLabelEls = CITIES.map((c, idx) => {
+    const el = document.createElement('div');
+    el.className = 'city-label';
+    el.textContent = c.name;
+    el.style.top = `${((idx + 0.5) / 5) * 100}%`;
+    leftLabelsEl.appendChild(el);
+    return el;
+  });
+
+  // Dropdown items (0 = TODAS, 1..5 = cities)
+  const MENU_OPTIONS = [{ label: 'TODAS (5)', short: 'TODAS' }].concat(
+    CITIES.map(c => ({ label: c.name, short: c.short }))
+  );
+  let selectedIdx = 0; // 0 = all, 1..5 = city index+1
+  let menuOpen = false;
+
+  const menuItemEls = MENU_OPTIONS.map((opt, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'menu-item' + (idx === 0 ? ' active' : '');
+    btn.textContent = opt.label;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectCity(idx);
+      setMenuOpen(false);
+    });
+    cityMenu.appendChild(btn);
+    return btn;
+  });
+
+  function setMenuOpen(open) {
+    menuOpen = open;
+    cityMenu.classList.toggle('open', open);
+    cityBtn.classList.toggle('open', open);
+    cityBtn.setAttribute('aria-expanded', String(open));
+    cityBtnCaret.textContent = open ? '▴' : '▾';
+    if (open) hideTooltip();
+  }
+
+  function selectCity(idx) {
+    selectedIdx = idx;
+    cityBtnText.textContent = MENU_OPTIONS[idx].short;
+    menuItemEls.forEach((el, i) => el.classList.toggle('active', i === idx));
+
+    leftLabelEls.forEach((el, i) => {
+      if (idx === 0) {
+        el.classList.remove('hidden', 'solo');
+        el.style.top = `${((i + 0.5) / 5) * 100}%`;
+      } else if (i === idx - 1) {
+        el.classList.remove('hidden');
+        el.classList.add('solo');
+        el.style.top = '50%';
+      } else {
+        el.classList.add('hidden');
+        el.classList.remove('solo');
+      }
+    });
+    updateBottomCaption();
+  }
+
+  cityBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setMenuOpen(!menuOpen);
+  });
+  window.addEventListener('click', () => {
+    if (menuOpen) setMenuOpen(false);
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key >= '0' && e.key <= '5') {
+      selectCity(parseInt(e.key, 10));
+      setMenuOpen(false);
+    } else if (e.key === 'Escape' && menuOpen) {
+      setMenuOpen(false);
+    }
+  });
+
+  // ==================== 3. WEBGL2 SETUP & EXACT WEATHERBRUSH SHADER ====================
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: false });
+  if (!gl) {
+    bottomCaptionEl.textContent = 'Tu navegador no soporta WebGL2. Prueba abrir en Chrome, Safari o Edge actualizado.';
+    return;
+  }
+
+  const VS_SRC = `#version 300 es
+  in vec2 aPos;
+  void main() {
+    gl_Position = vec4(aPos, 0.0, 1.0);
+  }`;
+
+  const FS_SRC = `#version 300 es
+  precision highp float;
+
+  uniform vec2 uRes;
+  uniform float uTime;
+  uniform float uProgress;
+  uniform vec4 uStyleA;   // x=wave_amp, y=gap_amount, z=bristle_depth, w=rain_wash
+  uniform vec4 uStyleB;   // x=dividers_on, y=num_dividers, z=is_today, w=day_frac
+  uniform float uCityRow; // -1.0 = ALL 5; 0..4 = SOLO that row (4=Lima .. 0=Brasilia)
+
+  uniform sampler2D uTexA; // temp, wind, pres, hum
+  uniform sampler2D uTexB; // precip, cloud, wdir, daylight
+  uniform sampler2D uPal;  // 256x1 analogue Weatherbrush palette
+
+  out vec4 fragColor;
+
+  float hash11(float p) {
+    p = fract(p * 0.1031);
+    p *= p + 33.33;
+    p *= p + p;
+    return fract(p);
+  }
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.5);
+    return fract(p.x * p.y);
+  }
+
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * vnoise(p);
+      p = p * 2.03 + vec2(17.1, 9.7);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  float rowWave(float u, int row, float windN, float waveAmp) {
+    float fr = float(row);
+    float macro =
+      sin(u * 18.5 + 0.6) * 0.42 +
+      sin(u * 35.0 - 1.1) * 0.26 +
+      (fbm(vec2(u * 9.5, 2.3)) - 0.5) * 0.85;
+    float micro =
+      (fbm(vec2(u * 12.0 + fr * 0.37, fr * 1.9 + 5.1)) - 0.5) * 0.52 +
+      sin(u * 27.0 + fr * 0.72) * 0.14;
+    float breathe = sin(uTime * 0.55 + u * 8.0 + fr * 0.45) * 0.04;
+    float amp = (0.014 + 0.036 * windN) * waveAmp;
+    return (macro * 0.72 + micro * 0.35 + breathe) * amp;
+  }
+
+  void main() {
+    vec2 uv = gl_FragCoord.xy / uRes;
+    float aspect = uRes.x / uRes.y;
+
+    // Gallery off-white mat + crisp white inner art card
+    vec3 matPaper = vec3(0.955, 0.953, 0.946);
+    float fineGrain = (vnoise(gl_FragCoord.xy * 0.55) - 0.5) * 0.014;
+    vec3 bg = matPaper + fineGrain;
+
+    vec4 card = vec4(0.155, 0.095, 0.865, 0.905);
+    bool inCard = (uv.x >= card.x && uv.x <= card.z && uv.y >= card.y && uv.y <= card.w);
+
+    vec2 cCtr = 0.5 * (card.xy + card.zw);
+    vec2 cHalf = 0.5 * (card.zw - card.xy);
+    vec2 sd = max(abs(uv - cCtr) - cHalf, vec2(0.0));
+    float shadow = exp(-length(sd * vec2(aspect, 1.0)) * 55.0) * 0.10;
+    if (!inCard) {
+      bg -= shadow;
+      fragColor = vec4(clamp(bg, 0.0, 1.0), 1.0);
+      return;
+    }
+
+    vec3 paperWhite = vec3(0.992, 0.991, 0.988) + fineGrain * 0.6;
+    vec4 paintR = vec4(0.185, 0.140, 0.835, 0.860);
+    float pu = (uv.x - paintR.x) / (paintR.z - paintR.x);
+    float pv = (uv.y - paintR.y) / (paintR.w - paintR.y);
+
+    if (pu < -0.01 || pu > 1.01 || pv < -0.06 || pv > 1.06) {
+      fragColor = vec4(paperWhite, 1.0);
+      return;
+    }
+
+    float waveAmp   = uStyleA.x;
+    float gapAmt    = uStyleA.y;
+    float bristleD  = uStyleA.z;
+    float rainWash  = uStyleA.w;
+    bool showDiv    = (uStyleB.x > 0.5);
+    float nDiv      = max(2.0, uStyleB.y);
+    bool soloMode   = (uCityRow >= -0.5);
+    int soloRow     = int(floor(uCityRow + 0.5));
+
+    vec3 col = paperWhite;
+    float totalCover = 0.0;
+
+    int nPasses = soloMode ? 3 : 5;
+    float rowH  = soloMode ? (0.68 / 3.0) : (1.0 / 5.0);
+
+    for (int pass = 0; pass < 5; pass++) {
+      if (pass >= nPasses) break;
+
+      int dataRow = soloMode ? soloRow : pass;
+      float fr = float(pass);
+      float dataV = (float(dataRow) + 0.5) / 5.0;
+      float visualV = soloMode ? (0.16 + (fr + 0.5) * rowH) : ((fr + 0.5) / 5.0);
+
+      float uClamped = clamp(pu, 0.0, 1.0);
+      vec4 cA = texture(uTexA, vec2(uClamped, dataV));
+      vec4 cB = texture(uTexB, vec2(uClamped, dataV));
+
+      float tempN   = cA.r;
+      float windN   = cA.g;
+      float presN   = cA.b;
+      float humN    = cA.a;
+      float precipN = cB.r;
+      float cloudN  = cB.g;
+
+      float edgeJit = (vnoise(vec2(fr * 3.7 + float(dataRow), pv * 90.0)) - 0.5) * 0.032 + (hash11(fr * 11.3 + float(dataRow)) - 0.5) * 0.025;
+      float sweepEdge = uProgress + edgeJit;
+      float sweepMask = smoothstep(sweepEdge + 0.012, sweepEdge - 0.025, pu);
+      float startMask = smoothstep(-0.004, 0.008, pu + edgeJit * 0.25);
+      float endMask   = smoothstep(1.004, 0.992, pu + edgeJit * 0.25);
+      float hMask = sweepMask * startMask * endMask;
+      if (hMask <= 0.001) continue;
+
+      float centerV = visualV + rowWave(uClamped, pass + (soloMode ? dataRow * 3 : 0), windN, waveAmp);
+      float gapJitter = (vnoise(vec2(uClamped * 14.0 + fr * 2.1, fr * 5.3 + float(dataRow))) - 0.5) * 0.16 * gapAmt;
+      float halfThick = rowH * (0.54 - 0.13 * gapAmt + 0.10 * presN + gapJitter);
+
+      float dy = pv - centerV;
+      float localY = dy / max(0.005, halfThick);
+
+      float edgeRough = (vnoise(vec2(uClamped * 32.0 + fr * 7.1, localY * 3.0)) - 0.5) * 0.09;
+      float absLY = abs(localY + edgeRough);
+
+      if (absLY < 1.06) {
+        float ribAlpha = smoothstep(1.05, 0.88, absLY) * hMask;
+
+        float seed = fr + float(dataRow) * 1.7;
+        float bCoarse = vnoise(vec2(uClamped * 6.5 + seed * 4.1, localY * 22.0 + seed * 13.7));
+        float bMed    = vnoise(vec2(uClamped * 14.0 + seed * 9.3, localY * 68.0 + seed * 29.1));
+        float bFine   = sin(localY * 175.0 + bMed * 6.0 + seed * 6.2) * 0.5 + 0.5;
+        float bristles = bCoarse * 0.35 + bMed * 0.40 + bFine * 0.25;
+
+        float tSample = clamp(tempN + (bCoarse - 0.5) * 0.16 + (bMed - 0.5) * 0.08, 0.0, 1.0);
+        vec3 pig = texture(uPal, vec2(tSample, 0.5)).rgb;
+
+        float shade = mix(1.0, 0.48 + 0.88 * bristles, bristleD);
+        pig *= shade;
+
+        float dryMask = smoothstep(0.74, 0.94, bMed * 0.65 + bCoarse * 0.35) * (0.28 + 0.55 * humN);
+        vec3 dryCol = mix(vec3(0.95, 0.88, 0.98), vec3(0.86, 0.96, 1.0), 1.0 - tempN);
+        pig = mix(pig, dryCol, dryMask * 0.62);
+
+        float vStreakN = vnoise(vec2(uClamped * 65.0 + 3.1, pv * 2.2));
+        float vBandN   = vnoise(vec2(uClamped * 18.0 + 11.4, pv * 1.4));
+        float wetTrigger = clamp(precipN * 1.35 + max(0.0, humN - 0.55) * 0.85 + max(0.0, cloudN - 0.62) * 0.65, 0.0, 1.0);
+        float washAmt = smoothstep(0.42, 0.88, vStreakN * 0.55 + vBandN * 0.45) * wetTrigger * rainWash * 0.72;
+        vec3 washCol = mix(vec3(0.92, 0.94, 0.99), vec3(1.0, 0.92, 0.98), tempN);
+        pig = mix(pig, washCol, clamp(washAmt, 0.0, 0.82));
+
+        float edgeDepth = smoothstep(0.60, 1.0, -localY) * 0.24;
+        pig *= (1.0 - edgeDepth);
+
+        vec3 layered = (totalCover > 0.05) ? mix(pig, col * pig * 1.45, 0.30) : pig;
+        col = mix(col, clamp(layered, 0.0, 1.0), ribAlpha);
+        totalCover = max(totalCover, ribAlpha);
+      }
+    }
+
+    if (showDiv && pu > 0.02 && pu < 0.98) {
+      float cell = fract(pu * nDiv);
+      float distEdge = min(cell, 1.0 - cell) / nDiv;
+      float divLine = smoothstep(0.0042, 0.0018, distEdge);
+      col = mix(col, paperWhite, divLine);
+    }
+
+    if (uStyleB.z > 0.5 && uProgress > 0.005 && uProgress < 0.998) {
+      float distNow = abs(pu - uProgress);
+      float lineNow = smoothstep(0.0022, 0.0006, distNow) * smoothstep(-0.02, 0.02, pv) * smoothstep(1.02, 0.98, pv);
+      col = mix(col, vec3(0.45, 0.44, 0.48), lineNow * 0.45);
+    }
+
+    fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  }`;
+
+  function compileShader(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      console.error('Shader compile error:', gl.getShaderInfoLog(sh));
+      return null;
+    }
+    return sh;
+  }
+
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VS_SRC));
+  gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FS_SRC));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    console.error('Program link error:', gl.getProgramInfoLog(prog));
+    return;
+  }
+  gl.useProgram(prog);
+
+  // Fullscreen quad
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const aPosLoc = gl.getAttribLocation(prog, 'aPos');
+  gl.enableVertexAttribArray(aPosLoc);
+  gl.vertexAttribPointer(aPosLoc, 2, gl.FLOAT, false, 0, 0);
+
+  function createTex(unit) {
+    const tex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+
+  const texA = createTex(0);
+  const texB = createTex(1);
+  const texPal = createTex(2);
+
+  // Upload 256x1 analogue Weatherbrush palette once
+  {
+    const palData = new Uint8Array(256 * 4);
+    for (let x = 0; x < 256; x++) {
+      const [r, g, b] = samplePaletteRGB(x / 255);
+      palData[x * 4 + 0] = Math.round(r * 255);
+      palData[x * 4 + 1] = Math.round(g * 255);
+      palData[x * 4 + 2] = Math.round(b * 255);
+      palData[x * 4 + 3] = 255;
+    }
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, texPal);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, palData);
+  }
+
+  // Fallback textures until Open-Meteo loads (~200 ms)
+  function uploadFallbackTextures() {
+    const W = 24, H = 5;
+    const a = new Uint8Array(W * H * 4);
+    const b = new Uint8Array(W * H * 4);
+    for (let r = 0; r < H; r++) {
+      for (let x = 0; x < W; x++) {
+        const i = (r * W + x) * 4;
+        const t = Math.max(0, Math.min(1, 0.25 + 0.55 * (Math.sin((x / W) * 6.28 + r * 0.7) * 0.5 + 0.5)));
+        a[i + 0] = Math.round(t * 255);
+        a[i + 1] = 115;
+        a[i + 2] = 140;
+        a[i + 3] = 128;
+        b[i + 0] = 0;
+        b[i + 1] = 100;
+        b[i + 2] = 128;
+        b[i + 3] = 170;
+      }
+    }
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texA);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, a);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texB);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, b);
+  }
+  uploadFallbackTextures();
+
+  const uResLoc      = gl.getUniformLocation(prog, 'uRes');
+  const uTimeLoc     = gl.getUniformLocation(prog, 'uTime');
+  const uProgressLoc = gl.getUniformLocation(prog, 'uProgress');
+  const uStyleALoc   = gl.getUniformLocation(prog, 'uStyleA');
+  const uStyleBLoc   = gl.getUniformLocation(prog, 'uStyleB');
+  const uCityRowLoc  = gl.getUniformLocation(prog, 'uCityRow');
+  gl.uniform1i(gl.getUniformLocation(prog, 'uTexA'), 0);
+  gl.uniform1i(gl.getUniformLocation(prog, 'uTexB'), 1);
+  gl.uniform1i(gl.getUniformLocation(prog, 'uPal'), 2);
+
+  // ==================== 4. OPEN-METEO LIVE FETCH (EVERY 10 MIN + MIDNIGHT RESET) ====================
+  let weatherData = null; // { cities: [...], tmin, tmax, todayStr }
+  let currentDayStr = getLimaNow().dayStr;
+  let sweepElapsed = 0;
+  let lastProgress = 0;
+
+  function buildOpenMeteoUrl() {
+    const lats = CITIES.map(c => c.lat.toFixed(3)).join(',');
+    const lons = CITIES.map(c => c.lon.toFixed(3)).join(',');
+    return (
+      `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}` +
+      `&current=temperature_2m,relative_humidity_2m,pressure_msl,wind_speed_10m,wind_direction_10m,cloud_cover,precipitation` +
+      `&hourly=temperature_2m,relative_humidity_2m,pressure_msl,wind_speed_10m,wind_direction_10m,cloud_cover,precipitation` +
+      `&past_days=1&forecast_days=1&timezone=America%2FLima`
+    );
+  }
+
+  async function fetchWeather() {
+    try {
+      const resp = await fetch(buildOpenMeteoUrl(), { cache: 'no-store' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      let payload = await resp.json();
+      if (!Array.isArray(payload)) payload = [payload];
+
+      const limaNow = getLimaNow();
+      const todayStr = limaNow.dayStr;
+      const parsed = [];
+
+      for (let i = 0; i < Math.min(5, payload.length); i++) {
+        const item = payload[i];
+        const cur = item.current || {};
+        const hr = item.hourly || {};
+        const times = (hr.time || []).map(String);
+
+        let todayStart = Math.max(0, times.length - 24);
+        for (let t = 0; t < times.length; t++) {
+          if (times[t].startsWith(todayStr + 'T00:00')) {
+            todayStart = t;
+            break;
+          }
+        }
+        const W = Math.min(24, times.length - todayStart);
+        const sliceArr = (key, def) => {
+          const src = hr[key] || [];
+          const out = new Array(W);
+          for (let k = 0; k < W; k++) {
+            const v = src[todayStart + k];
+            out[k] = (v === null || v === undefined) ? def : Number(v);
+          }
+          return out;
+        };
+
+        const curTemp  = Number(cur.temperature_2m ?? 20);
+        const curHum   = Number(cur.relative_humidity_2m ?? 70);
+        const curPres  = Number(cur.pressure_msl ?? 1013);
+        const curWind  = Number(cur.wind_speed_10m ?? 12);
+        const curWdir  = Number(cur.wind_direction_10m ?? 180);
+        const curCloud = Number(cur.cloud_cover ?? 50);
+        const curPrec  = Number(cur.precipitation ?? 0);
+
+        const temp  = sliceArr('temperature_2m', curTemp);
+        const hum   = sliceArr('relative_humidity_2m', curHum);
+        const pres  = sliceArr('pressure_msl', curPres);
+        const wind  = sliceArr('wind_speed_10m', curWind);
+        const wdir  = sliceArr('wind_direction_10m', curWdir);
+        const cloud = sliceArr('cloud_cover', curCloud);
+        const precip = sliceArr('precipitation', curPrec);
+
+        // Inject live current reading into current hour slot
+        const curH = Math.min(W - 1, Math.max(0, limaNow.hh));
+        temp[curH] = curTemp;
+        hum[curH] = curHum;
+        pres[curH] = curPres;
+        wind[curH] = curWind;
+        wdir[curH] = curWdir;
+        cloud[curH] = curCloud;
+        precip[curH] = curPrec;
+
+        parsed.push({
+          ...CITIES[i],
+          curTemp, curHum, curPres, curWind, curWdir, curCloud, curPrec,
+          temp, hum, pres, wind, wdir, cloud, precip, W,
+        });
+      }
+
+      // Auto-contrast computed strictly across elapsed hours (00:00 -> current hour)
+      const W = parsed[0]?.W || 24;
+      const elapsedW = Math.max(1, Math.min(W, limaNow.hh + 1));
+      let tmin = Infinity, tmax = -Infinity, pmin = Infinity, pmax = -Infinity, wmax = 18;
+      for (const c of parsed) {
+        for (let k = 0; k < elapsedW; k++) {
+          if (c.temp[k] < tmin) tmin = c.temp[k];
+          if (c.temp[k] > tmax) tmax = c.temp[k];
+          if (c.pres[k] < pmin) pmin = c.pres[k];
+          if (c.pres[k] > pmax) pmax = c.pres[k];
+          if (c.wind[k] > wmax) wmax = c.wind[k];
+        }
+      }
+      if (tmax - tmin < 4) { const m = 0.5 * (tmin + tmax); tmin = m - 2; tmax = m + 2; }
+      if (pmax - pmin < 4) { const m = 0.5 * (pmin + pmax); pmin = m - 2; pmax = m + 2; }
+
+      // Pack 5 rows x W hours into RGBA8 textures (row 4 = LIMA top .. row 0 = BRASILIA bottom)
+      const bufA = new Uint8Array(W * 5 * 4);
+      const bufB = new Uint8Array(W * 5 * 4);
+      const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+      for (let i = 0; i < 5; i++) {
+        const row = 4 - i;
+        const c = parsed[i];
+        for (let x = 0; x < W; x++) {
+          const idx = (row * W + x) * 4;
+          bufA[idx + 0] = Math.round(clamp01((c.temp[x] - tmin) / (tmax - tmin)) * 255);
+          bufA[idx + 1] = Math.round(clamp01(c.wind[x] / wmax) * 255);
+          bufA[idx + 2] = Math.round(clamp01((c.pres[x] - pmin) / (pmax - pmin)) * 255);
+          bufA[idx + 3] = Math.round(clamp01((c.hum[x] - 30) / 70) * 255);
+
+          bufB[idx + 0] = Math.round(clamp01(c.precip[x] / 3.0) * 255);
+          bufB[idx + 1] = Math.round(clamp01(c.cloud[x] / 100.0) * 255);
+          bufB[idx + 2] = Math.round(clamp01(((c.wdir[x] % 360) + 360) % 360 / 360) * 255);
+          bufB[idx + 3] = Math.round(clamp01(0.5 - 0.5 * Math.cos(2 * Math.PI * x / 24)) * 255);
+        }
+      }
+
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texA);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, 5, 0, gl.RGBA, gl.UNSIGNED_BYTE, bufA);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texB);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, 5, 0, gl.RGBA, gl.UNSIGNED_BYTE, bufB);
+
+      weatherData = { cities: parsed, tmin, tmax, todayStr };
+      updateBottomCaption();
+    } catch (err) {
+      console.error('Open-Meteo fetch error:', err);
+      bottomCaptionEl.textContent = 'Sin conexión temporal con Open-Meteo — reintentando en 10 min...';
+    }
+  }
+
+  function updateBottomCaption() {
+    if (!weatherData || !weatherData.cities.length) return;
+    const now = getLimaNow();
+    const prefix = `HOY ${now.dayStr}  ·  00:00 → ${now.clockStr} (c/10m)`;
+    if (selectedIdx === 0) {
+      const summary = weatherData.cities.map(c => `${c.name} ${Math.round(c.curTemp)}°C`).join('  ·  ');
+      bottomCaptionEl.textContent = `${prefix}  ·  ${summary}`;
+    } else {
+      const c = weatherData.cities[selectedIdx - 1];
+      bottomCaptionEl.textContent =
+        `${prefix}  ·  ${c.name}: ${c.curTemp.toFixed(1)}°C  ·  ${Math.round(c.curHum)}% HR  ·  ${c.curWind.toFixed(1)} km/h  ·  ${Math.round(c.curPres)} hPa  ·  Lluvia ${c.curPrec.toFixed(1)} mm`;
+    }
+  }
+
+  // ==================== 5. INTERACTIVE HOVER TIMELINE INSPECTOR (MOUSE + TOUCH) ====================
+  function lerp(a, b, f) { return a + (b - a) * f; }
+  function lerpAngle(a, b, f) {
+    const diff = (((b - a + 180) % 360) + 360) % 360 - 180;
+    return ((a + diff * f) % 360 + 360) % 360;
+  }
+  function interpArr(arr, idxF, isAngle = false) {
+    const n = arr.length;
+    if (!n) return 0;
+    if (idxF <= 0) return arr[0];
+    if (idxF >= n - 1) return arr[n - 1];
+    const i0 = Math.floor(idxF);
+    const f = idxF - i0;
+    return isAngle ? lerpAngle(arr[i0], arr[i0 + 1], f) : lerp(arr[i0], arr[i0 + 1], f);
+  }
+
+  function hideTooltip() {
+    crosshairLine.style.display = 'none';
+    crosshairDot.style.display = 'none';
+    tooltipCard.style.display = 'none';
+  }
+
+  function handlePointer(clientX, clientY) {
+    if (menuOpen || !weatherData || !weatherData.cities.length) {
+      hideTooltip();
+      return;
+    }
+    const rect = stage.getBoundingClientRect();
+    const u = (clientX - rect.left) / rect.width;
+    const vBottom = 1.0 - (clientY - rect.top) / rect.height; // UV 0=bottom .. 1=top
+
+    if (u < PAINT_X0 || u > PAINT_X1 || vBottom < PAINT_Y0 || vBottom > PAINT_Y1) {
+      hideTooltip();
+      return;
+    }
+
+    const pu = (u - PAINT_X0) / (PAINT_X1 - PAINT_X0);
+    const pv = (vBottom - PAINT_Y0) / (PAINT_Y1 - PAINT_Y0);
+    const maxU = Math.max(0.002, Math.min(1.0, lastProgress));
+    const validY = selectedIdx > 0 ? (pv >= 0.14 && pv <= 0.86) : true;
+
+    if (pu < 0 || pu > maxU || !validY) {
+      hideTooltip();
+      return;
+    }
+
+    // Determine city index (0=LIMA .. 4=BRASILIA)
+    const cidx = selectedIdx === 0
+      ? Math.max(0, Math.min(4, 4 - Math.floor(pv * 5)))
+      : (selectedIdx - 1);
+    const c = weatherData.cities[cidx];
+
+    const hourF = Math.min(23.99, Math.max(0, pu * 24));
+    const hh = Math.floor(hourF);
+    const mm = Math.floor((hourF - hh) * 60);
+    const timeStr = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    const idxF = Math.min(c.W - 1, hourF);
+
+    const temp  = interpArr(c.temp, idxF);
+    const wind  = interpArr(c.wind, idxF);
+    const wdir  = interpArr(c.wdir, idxF, true);
+    const pres  = interpArr(c.pres, idxF);
+    const hum   = interpArr(c.hum, idxF);
+    const prec  = interpArr(c.precip, idxF);
+    const cloud = interpArr(c.cloud, idxF);
+
+    const tNorm = (temp - weatherData.tmin) / Math.max(1e-4, weatherData.tmax - weatherData.tmin);
+    const [sr, sg, sb] = samplePaletteRGB(tNorm);
+
+    tipTitle.textContent = `${c.name}  ·  ${timeStr}`;
+    tipSwatch.style.background = `rgb(${Math.round(sr*255)}, ${Math.round(sg*255)}, ${Math.round(sb*255)})`;
+    tipTemp.textContent = `${temp.toFixed(1)} °C`;
+    tipWind.textContent = `${wind.toFixed(1)} km/h (${Math.round(wdir)}°)`;
+    tipPres.textContent = `${Math.round(pres)} hPa`;
+    tipHum.textContent  = `${Math.round(hum)} %`;
+    tipPrecip.textContent = `${prec.toFixed(1)} mm · ${Math.round(cloud)}%`;
+
+    const leftPct = u * 100;
+    const topPct = (1.0 - vBottom) * 100;
+
+    crosshairLine.style.left = `${leftPct}%`;
+    crosshairLine.style.display = 'block';
+    crosshairDot.style.left = `${leftPct}%`;
+    crosshairDot.style.top = `${topPct}%`;
+    crosshairDot.style.display = 'block';
+
+    // Smart non-clipping tooltip card placement
+    const tipW = 22.8;
+    const tipH = 22.5;
+    let cardLeft = (leftPct + 1.8 + tipW <= 85.5) ? (leftPct + 1.8) : (leftPct - 1.8 - tipW);
+    let cardTop = Math.max(14.5, Math.min(85.5 - tipH, topPct - tipH * 0.5));
+    tooltipCard.style.left = `${cardLeft}%`;
+    tooltipCard.style.top = `${cardTop}%`;
+    tooltipCard.style.display = 'block';
+  }
+
+  stage.addEventListener('pointermove', (e) => handlePointer(e.clientX, e.clientY));
+  stage.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('#dropdownWrap')) handlePointer(e.clientX, e.clientY);
+  });
+  stage.addEventListener('pointerleave', hideTooltip);
+
+  // ==================== 6. RESIZE & 60 FPS RENDER LOOP ====================
+  function resizeCanvas() {
+    const rect = stage.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(rect.width * dpr));
+    const h = Math.max(1, Math.round(rect.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      gl.viewport(0, 0, w, h);
+    }
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  let lastFrameMs = performance.now();
+  let lastMinuteShown = -1;
+
+  function render(nowMs) {
+    const dt = Math.max(0, Math.min(0.1, (nowMs - lastFrameMs) / 1000));
+    lastFrameMs = nowMs;
+
+    const lima = getLimaNow();
+
+    // AUTOMATIC MIDNIGHT RESET (00:00 Lima time!)
+    if (lima.dayStr !== currentDayStr) {
+      currentDayStr = lima.dayStr;
+      sweepElapsed = 0;
+      hideTooltip();
+      fetchWeather();
+    }
+
+    if (lima.mi !== lastMinuteShown) {
+      lastMinuteShown = lima.mi;
+      updateBottomCaption();
+    }
+
+    sweepElapsed += dt;
+    const prog = Math.min(lima.dayFrac, (sweepElapsed / SWEEP_INTRO_SEC) * Math.max(0.02, lima.dayFrac));
+    lastProgress = prog;
+
+    const cityRow = selectedIdx === 0 ? -1.0 : (5 - selectedIdx);
+
+    gl.uniform2f(uResLoc, canvas.width, canvas.height);
+    gl.uniform1f(uTimeLoc, nowMs * 0.001);
+    gl.uniform1f(uProgressLoc, prog);
+    gl.uniform4f(uStyleALoc, 1.0, 0.42, 0.78, 0.85);
+    gl.uniform4f(uStyleBLoc, 0.0, 6.0, 1.0, lima.dayFrac);
+    gl.uniform1f(uCityRowLoc, cityRow);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    requestAnimationFrame(render);
+  }
+
+  // Initial fetch + 10-minute auto-refresh!
+  fetchWeather();
+  setInterval(fetchWeather, REFRESH_MS);
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
